@@ -1,0 +1,870 @@
+import { useState, useEffect, useRef, useCallback } from "react";
+
+// ─── STUDENT DATA (imported from Excel) ──────────────────────────────────────
+const STUDENT_DATA = {
+  "Prejardin A": ["OLIVER PEREZ ANDRADE","LOVE SOLANO TRUJILLO","MAURICIO ARISMENDI LOSADA","LIAM TAHIEL CORONADO ALVAREZ","GABRIEL RUBIO CANDIA","VICTORIA DURAN ANDRADE","TAVISH PAUL BORDA ALVARADO","ANTOINE HERRERA LADINO","VIOLETTA SAAVEDRA GUTIERREZ","THOMAS CLEVES MORA","EMILIANO MAJE CALDERON","GABRIELA PANTOJA SIERRA","PAULINA ZABALETA SILVA","SAMARA GONZALEZ CANO","MARIA JOSE ROJAS CALDERON","ELENA MOSQUERA PUENTES"],
+  "Prejardin B": ["LUIS EMILIO POLANIA","IRIS MARIANA NOVOA RIOS","JACOBO DIAZ REYES","MATTHEW GORDON CHARRY","MARIA PAZ MOYA MORALES","RAFAEL TOVAR LARA","LIZ GABRIELA GONZALEZ MUÑOZ","JUANITA LOPEZ GARCIA","BRENDA CRISTINA BRICEÑO VESQUEZ","JUAN MARTIN GIL CASTRO","ANA LUCIA RAMIREZ GARZON","MAXIMILIANO CHAVARRO CANGREJO","EMMA GUTIERREZ CACHAYA","MARIA CELESTE BONILLA SERRATO","JULIETA POVEDA ALMARIO","ANTONELLA PLAZAS SANTISTEBAN"],
+  "Jardin A": ["VIOLETA DIAZ ALVARADO","MATHIAS OLAYA ORTIZ","SAMUEL POLO CALDERON","ARTURO SANCHEZ LAGUNA","JORDAN OSORIO CARDOSO","MARIA ISABEL MURCIA DURAN","MARIA CELESTE PASCUAS GARZON","VICTOR MANUEL SALAZAR MURCIA","SAMUEL PARRA ESTRELLA","VALERY BONILA BAZAN","RAFAEL LOPEZ GARCIA","SALOME OROZCO POLANCO","JUAN FELIPE MARTINEZ ROJAS","VICTORIA LUCIA SUAREZ TABARES"],
+  "Jardin B": ["MARIA EUGENIA TRUJILLO CHILITO","MARIA JOSE LOPEZ CABEZAS","LUIS ALEJANDRO CAMELO CEDEÑO","AGUSTIN MORA LUGO","SOFIA QUINO RAMIREZ","THIAGO MARTINEZ AVILA","GUADALUPE URREGO GALINDO","MATEO SIERRA CALDERON","DANIEL COLLAZOS SEPULVEDA","MARIANA IMBACHI RINCON","SALVADOR BUENDIA LEON","ANTHONELLA PUERTO CARDOSO","ALEJANDRO ZABALETA SILVA","HECTOR ALEJANDRO CASALLAS CRUZ"],
+  "Transicion": ["ALEJANDRO PALENCIA SOLANO","THIAGO TOVAR PEREZ","LIA VIOLETA MOSQUERA CLAROS","VALENTINA MEDINA MANTILLA","JULIEN STEPHANE LLANOS ROJAS","ANA SOFIA ARISMENDI LOSADA","GABRIELA CHAVARRO ORDOÑEZ","NAHIA VICTORIA RODRIGUEZ LOPEZ","MALENA PEREZ ANDRADE","GAEL ALEJANDRO ANDRADE","DANIELA ROJAS ROJAS","MARIA ELENA ROSALES SUAREZ","JERONIMO CLEVES MORA","MATEO ARANDA ARMERO","LUCIA MOLINA CASTRILLON","MARIA DE LOS ANGELES DOMINGUEZ","JULIANA MUÑETON BALLESTEROS","SARA LUCIANA PALACIOS","JUAN FELIPE MOSQUERA GARCIA","JUAN DIEGO SANCHEZ RONDON"]
+};
+
+const CLASS_LEVELS = {
+  "Prejardin A": "Pre-Kinder", "Prejardin B": "Pre-Kinder",
+  "Jardin A": "Kinder", "Jardin B": "Kinder",
+  "Transicion": "Transition"
+};
+
+const CLASS_COLORS = {
+  "Prejardin A": { bg: "#FFE0F0", accent: "#FF6BB3", light: "#FFF0F8", emoji: "🌸" },
+  "Prejardin B": { bg: "#FFE8D6", accent: "#FF8C42", light: "#FFF5EE", emoji: "🍊" },
+  "Jardin A":    { bg: "#D6F0FF", accent: "#4DAAFF", light: "#EEF8FF", emoji: "💙" },
+  "Jardin B":    { bg: "#D6FFE8", accent: "#2ECC71", light: "#EEFFF5", emoji: "🌿" },
+  "Transicion":  { bg: "#EAD6FF", accent: "#9B59B6", light: "#F5EEFF", emoji: "⭐" }
+};
+
+const DEFAULT_CRITERIA = [
+  { id: "vocab", label: "Vocabulary", icon: "📚" },
+  { id: "participation", label: "Participation", icon: "🙋" },
+  { id: "confidence", label: "Confidence", icon: "💪" },
+  { id: "instructions", label: "Instructions", icon: "👂" }
+];
+
+const SCORE_OPTIONS = [
+  { value: "achieved", label: "Achieved", emoji: "⭐", color: "#2ECC71", bg: "#D6FFE8", short: "A" },
+  { value: "progress", label: "In Progress", emoji: "🌱", color: "#F39C12", bg: "#FFF3CD", short: "P" },
+  { value: "needs", label: "Needs Help", emoji: "💛", color: "#E74C3C", bg: "#FFE8E8", short: "N" }
+];
+
+// ─── STORAGE ─────────────────────────────────────────────────────────────────
+const store = {
+  get: (k, def = null) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch { return def; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+// ─── AI COMMENT GENERATOR ────────────────────────────────────────────────────
+async function generateAIComment(studentName, scores, notes, topic, apiKey) {
+  const firstName = studentName.split(" ")[0];
+  const scoreDesc = Object.entries(scores).map(([crit, val]) => {
+    const c = DEFAULT_CRITERIA.find(c => c.id === crit);
+    const s = SCORE_OPTIONS.find(s => s.value === val);
+    return ${c?.label || crit}: ${s?.label || val};
+  }).join(", ");
+
+  const prompt = `You are a warm, professional preschool English teacher writing a short assessment comment (2-3 sentences max) for a student report card. Write a concise, encouraging, and professional comment about the student's English performance.
+
+Student: ${firstName}
+Topic/Vocabulary: ${topic || "general English activities"}
+Assessment: ${scoreDesc}
+${notes ? Teacher notes: ${notes} : ""}
+
+Rules:
+- 2-3 sentences max
+- Warm and encouraging tone
+- Professional and age-appropriate
+- Use the student's first name
+- Focus on what they showed during class
+- If mostly "Achieved": celebrate strengths
+- If mixed: acknowledge progress and note areas for growth
+- If mostly "Needs Help": be gentle and encouraging about next steps
+
+Write only the comment, no preamble.`;
+
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-20250514",
+        max_tokens: 1000,
+        messages: [{ role: "user", content: prompt }]
+      })
+    });
+    const data = await res.json();
+    return data.content?.[0]?.text || generateLocalComment(firstName, scores);
+  } catch {
+    return generateLocalComment(firstName, scores);
+  }
+}
+
+function generateLocalComment(name, scores) {
+  const vals = Object.values(scores);
+  const achieved = vals.filter(v => v === "achieved").length;
+  const total = vals.length;
+  if (achieved === total) return ${name} demonstrated excellent performance across all areas today, showing great confidence and enthusiasm in English activities!;
+  if (achieved >= total / 2) return ${name} showed good progress in several areas. With continued practice, they will continue to grow in their English skills.;
+  return ${name} is developing their English skills and showing effort in class. With extra support and encouragement, they will continue to improve.;
+}
+
+// ─── AVATAR ──────────────────────────────────────────────────────────────────
+function Avatar({ name, size = 48, color }) {
+  const initials = name.split(" ").slice(0, 2).map(n => n[0]).join("");
+  const colors = ["#FF6BB3", "#FF8C42", "#4DAAFF", "#2ECC71", "#9B59B6", "#E74C3C", "#1ABC9C", "#F39C12"];
+  const bg = color || colors[name.charCodeAt(0) % colors.length];
+  return (
+    <div style={{ width: size, height: size, borderRadius: "50%", background: bg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: size * 0.35, fontWeight: 800, color: "white", flexShrink: 0, letterSpacing: "-0.5px", boxShadow: "0 2px 8px rgba(0,0,0,0.15)" }}>
+      {initials}
+    </div>
+  );
+}
+
+// ─── SCORE BADGE ─────────────────────────────────────────────────────────────
+function ScoreBadge({ value }) {
+  const s = SCORE_OPTIONS.find(o => o.value === value);
+  if (!s) return null;
+  return <span style={{ background: s.bg, color: s.color, borderRadius: 20, padding: "2px 10px", fontSize: 12, fontWeight: 700 }}>{s.emoji} {s.short}</span>;
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
+export default function App() {
+  const [screen, setScreen] = useState("dashboard"); // dashboard | class | evaluate | report | templates | settings
+  const [activeClass, setActiveClass] = useState(null);
+  const [activeStudentIdx, setActiveStudentIdx] = useState(0);
+  const [assessments, setAssessments] = useState(() => store.get("assessments", {}));
+  const [templates, setTemplates] = useState(() => store.get("templates", [
+    { id: "t1", title: "Weekly Oral Check", week: "Week 1", topic: "Classroom Objects", criteria: DEFAULT_CRITERIA.map(c => c.id) },
+    { id: "t2", title: "Vocabulary Review", week: "Week 2", topic: "Colors & Numbers", criteria: DEFAULT_CRITERIA.map(c => c.id) }
+  ]));
+  const [activeTemplate, setActiveTemplate] = useState(null);
+  const [currentScores, setCurrentScores] = useState({});
+  const [currentNote, setCurrentNote] = useState("");
+  const [aiComment, setAiComment] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [apiKey, setApiKey] = useState(() => store.get("apiKey", ""));
+  const [savedStudents, setSavedStudents] = useState(() => {
+    const s = store.get("savedStudents", null);
+    if (s) return s;
+    // Initialize from Excel data
+    const init = {};
+    Object.entries(STUDENT_DATA).forEach(([cls, names]) => {
+      init[cls] = names.map((name, i) => ({ id: ${cls}-${i}, name, course: cls, history: [], notes: "" }));
+    });
+    return init;
+  });
+  const [toast, setToast] = useState(null);
+  const [showTemplateModal, setShowTemplateModal] = useState(false);
+  const [newTemplate, setNewTemplate] = useState({ title: "", week: "", topic: "" });
+  const touchStart = useRef(null);
+
+  useEffect(() => { store.set("assessments", assessments); }, [assessments]);
+  useEffect(() => { store.set("templates", templates); }, [templates]);
+  useEffect(() => { store.set("savedStudents", savedStudents); }, [savedStudents]);
+  useEffect(() => { store.set("apiKey", apiKey); }, [apiKey]);
+
+  const showToast = (msg, type = "success") => {
+    setToast({ msg, type });
+    setTimeout(() => setToast(null), 2800);
+  };
+
+  const students = activeClass ? (savedStudents[activeClass] || []) : [];
+  const activeStudent = students[activeStudentIdx];
+  const classColor = activeClass ? CLASS_COLORS[activeClass] : null;
+
+  // ─── SWIPE NAVIGATION ────────────────────────────────────────────────────
+  const onTouchStart = e => { touchStart.current = e.touches[0].clientX; };
+  const onTouchEnd = e => {
+    if (!touchStart.current) return;
+    const dx = e.changedTouches[0].clientX - touchStart.current;
+    if (Math.abs(dx) > 60) {
+      if (dx < 0 && activeStudentIdx < students.length - 1) nextStudent();
+      if (dx > 0 && activeStudentIdx > 0) prevStudent();
+    }
+    touchStart.current = null;
+  };
+
+  const saveCurrentAndGo = useCallback((dir) => {
+    if (activeStudent && Object.keys(currentScores).length > 0) {
+      const entry = { date: new Date().toISOString(), templateId: activeTemplate?.id, templateTitle: activeTemplate?.title, topic: activeTemplate?.topic, scores: { ...currentScores }, note: currentNote, comment: aiComment };
+      setSavedStudents(prev => {
+        const updated = { ...prev };
+        updated[activeClass] = updated[activeClass].map((s, i) =>
+          i === activeStudentIdx ? { ...s, history: [...(s.history || []), entry] } : s
+        );
+        return updated;
+      });
+      showToast("✅ Saved!");
+    }
+    setCurrentScores({});
+    setCurrentNote("");
+    setAiComment("");
+    setActiveStudentIdx(i => i + dir);
+  }, [activeStudent, currentScores, currentNote, aiComment, activeClass, activeStudentIdx, activeTemplate]);
+
+  const nextStudent = () => { if (activeStudentIdx < students.length - 1) saveCurrentAndGo(1); };
+  const prevStudent = () => { if (activeStudentIdx > 0) saveCurrentAndGo(-1); };
+
+  const handleScore = (critId, val) => {
+    setCurrentScores(s => ({ ...s, [critId]: val }));
+  };
+
+  const handleGenerate = async () => {
+    setAiLoading(true);
+    const comment = await generateAIComment(activeStudent.name, currentScores, currentNote, activeTemplate?.topic, apiKey);
+    setAiComment(comment);
+    setAiLoading(false);
+  };
+
+  const openClass = (cls) => {
+    setActiveClass(cls);
+    setActiveStudentIdx(0);
+    setCurrentScores({});
+    setCurrentNote("");
+    setAiComment("");
+    setActiveTemplate(templates[0] || null);
+    setScreen("class");
+  };
+
+  const startEval = () => setScreen("evaluate");
+
+  const totalAssessed = Object.values(savedStudents).flat().filter(s => s.history?.length > 0).length;
+  const totalStudents = Object.values(savedStudents).flat().length;
+
+  // ─── SCREENS ──────────────────────────────────────────────────────────────
+
+  if (screen === "evaluate") {
+    const criteria = (activeTemplate?.criteria || DEFAULT_CRITERIA.map(c => c.id)).map(id => DEFAULT_CRITERIA.find(c => c.id === id)).filter(Boolean);
+    const allScored = criteria.every(c => currentScores[c.id]);
+    const lastEntry = activeStudent?.history?.slice(-1)[0];
+
+    return (
+      <div style={{ background: classColor.light, minHeight: "100vh", fontFamily: "'Nunito', 'Poppins', sans-serif" }}
+        onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+
+        {/* Top Bar */}
+        <div style={{ background: classColor.accent, padding: "12px 16px", display: "flex", alignItems: "center", gap: 12, boxShadow: "0 2px 12px rgba(0,0,0,0.15)" }}>
+          <button onClick={() => setScreen("class")} style={{ background: "rgba(255,255,255,0.25)", border: "none", borderRadius: 12, padding: "8px 12px", color: "white", fontSize: 18, cursor: "pointer" }}>‹</button>
+          <div style={{ flex: 1 }}>
+            <div style={{ color: "rgba(255,255,255,0.8)", fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: 1 }}>{activeClass} · {activeStudentIdx + 1}/{students.length}</div>
+            <div style={{ color: "white", fontWeight: 800, fontSize: 16, lineHeight: 1.2 }}>{activeTemplate?.title || "Assessment"}</div>
+          </div>
+          <div style={{ background: "rgba(255,255,255,0.25)", borderRadius: 12, padding: "6px 12px", color: "white", fontSize: 13, fontWeight: 700 }}>{activeTemplate?.topic || ""}</div>
+        </div>
+
+        {/* Progress bar */}
+        <div style={{ background: "rgba(0,0,0,0.1)", height: 4 }}>
+          <div style={{ background: "white", height: 4, width: ${((activeStudentIdx + 1) / students.length) * 100}%, transition: "width 0.3s" }} />
+        </div>
+
+        {/* Student header */}
+        <div style={{ padding: "16px 16px 8px", display: "flex", alignItems: "center", gap: 14 }}>
+          <Avatar name={activeStudent?.name || ""} size={60} color={classColor.accent} />
+          <div>
+            <div style={{ fontSize: 20, fontWeight: 900, color: "#1a1a2e", lineHeight: 1.2 }}>
+              {activeStudent?.name?.split(" ")[0]} {activeStudent?.name?.split(" ")[1]}
+            </div>
+            <div style={{ fontSize: 13, color: "#666", fontWeight: 600 }}>{activeStudent?.name?.split(" ").slice(2).join(" ")}</div>
+            {lastEntry && <div style={{ fontSize: 11, color: classColor.accent, fontWeight: 700, marginTop: 2 }}>📋 Last eval: {new Date(lastEntry.date).toLocaleDateString()}</div>}
+          </div>
+        </div>
+
+        {/* Criteria scoring */}
+        <div style={{ padding: "0 12px" }}>
+          {criteria.map(crit => (
+            <div key={crit.id} style={{ background: "white", borderRadius: 18, padding: "14px 16px", marginBottom: 10, boxShadow: "0 2px 12px rgba(0,0,0,0.06)", border: currentScores[crit.id] ? 2px solid ${SCORE_OPTIONS.find(s => s.value === currentScores[crit.id])?.color} : "2px solid transparent" }}>
+              <div style={{ fontWeight: 800, fontSize: 15, color: "#1a1a2e", marginBottom: 10, display: "flex", alignItems: "center", gap: 6 }}>
+                <span style={{ fontSize: 20 }}>{crit.icon}</span> {crit.label}
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+                {SCORE_OPTIONS.map(opt => (
+                  <button key={opt.value} onClick={() => handleScore(crit.id, opt.value)}
+                    style={{ padding: "12px 8px", borderRadius: 14, border: 2px solid ${currentScores[crit.id] === opt.value ? opt.color : "#e0e0e0"}, background: currentScores[crit.id] === opt.value ? opt.bg : "white", cursor: "pointer", transition: "all 0.15s", transform: currentScores[crit.id] === opt.value ? "scale(1.04)" : "scale(1)", display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+                    <span style={{ fontSize: 22 }}>{opt.emoji}</span>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: currentScores[crit.id] === opt.value ? opt.color : "#888", textAlign: "center", lineHeight: 1.2 }}>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+
+          {/* Notes */}
+          <div style={{ background: "white", borderRadius: 18, padding: "14px 16px", marginBottom: 10, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+            <div style={{ fontWeight: 800, fontSize: 14, color: "#1a1a2e", marginBottom: 8 }}>📝 Quick Note <span style={{ color: "#aaa", fontWeight: 400 }}>(optional)</span></div>
+            <textarea value={currentNote} onChange={e => setCurrentNote(e.target.value)} placeholder="Type a quick observation..." rows={2}
+              style={{ width: "100%", border: "1.5px solid #eee", borderRadius: 12, padding: "10px 12px", fontSize: 14, fontFamily: "inherit", resize: "none", outline: "none", boxSizing: "border-box", color: "#333" }} />
+          </div>
+
+          {/* AI Comment */}
+          <div style={{ background: "white", borderRadius: 18, padding: "14px 16px", marginBottom: 10, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+            <div style={{ fontWeight: 800, fontSize: 14, color: "#1a1a2e", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>✨ AI Comment</div>
+            {aiComment ? (
+              <div style={{ background: "#F0F9FF", borderRadius: 12, padding: "12px 14px", fontSize: 14, color: "#334", lineHeight: 1.5, fontStyle: "italic" }}>"{aiComment}"</div>
+            ) : (
+              <button onClick={handleGenerate} disabled={!allScored || aiLoading}
+                style={{ width: "100%", padding: "13px", borderRadius: 14, border: "none", background: allScored ? "linear-gradient(135deg, #667eea, #764ba2)" : "#e0e0e0", color: "white", fontWeight: 800, fontSize: 15, cursor: allScored ? "pointer" : "not-allowed", fontFamily: "inherit" }}>
+                {aiLoading ? "✨ Generating..." : allScored ? "✨ Generate Comment" : "Score all criteria first"}
+              </button>
+            )}
+            {aiComment && <button onClick={handleGenerate} style={{ marginTop: 8, width: "100%", padding: "8px", borderRadius: 10, border: "1.5px solid #c084fc", background: "white", color: "#9B59B6", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>🔄 Regenerate</button>}
+          </div>
+        </div>
+
+        {/* Nav footer */}
+        <div style={{ position: "sticky", bottom: 0, background: "white", padding: "12px 16px", boxShadow: "0 -4px 20px rgba(0,0,0,0.08)", display: "grid", gridTemplateColumns: "1fr 2fr 1fr", gap: 10, zIndex: 10 }}>
+          <button onClick={prevStudent} disabled={activeStudentIdx === 0}
+            style={{ padding: "14px", borderRadius: 16, border: "2px solid #e0e0e0", background: "white", fontSize: 20, cursor: activeStudentIdx > 0 ? "pointer" : "not-allowed", opacity: activeStudentIdx === 0 ? 0.4 : 1 }}>‹</button>
+          <button onClick={() => { saveCurrentAndGo(0); setScreen("class"); }}
+            style={{ padding: "14px", borderRadius: 16, border: "none", background: "linear-gradient(135deg, #2ECC71, #1ABC9C)", color: "white", fontWeight: 800, fontSize: 15, cursor: "pointer", fontFamily: "inherit" }}>
+            ✅ Save & Done
+          </button>
+          <button onClick={nextStudent} disabled={activeStudentIdx === students.length - 1}
+            style={{ padding: "14px", borderRadius: 16, border: "2px solid #e0e0e0", background: "white", fontSize: 20, cursor: activeStudentIdx < students.length - 1 ? "pointer" : "not-allowed", opacity: activeStudentIdx === students.length - 1 ? 0.4 : 1 }}>›</button>
+        </div>
+
+        {toast && <Toast msg={toast.msg} type={toast.type} />}
+      </div>
+    );
+  }
+
+  if (screen === "class") {
+    const completedIds = new Set(students.filter(s => s.history?.length > 0).map(s => s.id));
+    const recentComplete = students.filter(s => {
+      const last = s.history?.slice(-1)[0];
+      return last && new Date(last.date) > new Date(Date.now() - 86400000 * 7);
+    }).length;
+
+    return (
+      <div style={{ background: classColor.light, minHeight: "100vh", fontFamily: "'Nunito', 'Poppins', sans-serif" }}>
+        {/* Header */}
+        <div style={{ background: classColor.accent, padding: "16px 16px 20px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
+            <button onClick={() => setScreen("dashboard")} style={{ background: "rgba(255,255,255,0.25)", border: "none", borderRadius: 12, padding: "8px 14px", color: "white", fontSize: 16, fontWeight: 700, cursor: "pointer" }}>‹ Back</button>
+            <div style={{ color: "white", fontWeight: 900, fontSize: 18, flex: 1 }}>{classColor.emoji} {activeClass}</div>
+            <div style={{ color: "rgba(255,255,255,0.85)", fontSize: 13, fontWeight: 600 }}>{CLASS_LEVELS[activeClass]}</div>
+          </div>
+          {/* Template selector */}
+          <div style={{ background: "rgba(255,255,255,0.2)", borderRadius: 14, padding: "10px 14px" }}>
+            <div style={{ color: "rgba(255,255,255,0.8)", fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 6 }}>Active Assessment</div>
+            <select value={activeTemplate?.id || ""} onChange={e => setActiveTemplate(templates.find(t => t.id === e.target.value) || null)}
+              style={{ width: "100%", background: "transparent", border: "none", color: "white", fontWeight: 800, fontSize: 15, outline: "none", fontFamily: "inherit", cursor: "pointer" }}>
+              {templates.map(t => <option key={t.id} value={t.id} style={{ color: "#333" }}>{t.title} — {t.topic}</option>)}
+            </select>
+          </div>
+        </div>
+
+        {/* Stats row */}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, padding: "14px 14px 0" }}>
+          {[
+            { label: "Students", val: students.length, emoji: "👥" },
+            { label: "Assessed", val: recentComplete, emoji: "✅" },
+            { label: "Remaining", val: students.length - recentComplete, emoji: "⏳" }
+          ].map(s => (
+            <div key={s.label} style={{ background: "white", borderRadius: 16, padding: "12px 10px", textAlign: "center", boxShadow: "0 2px 10px rgba(0,0,0,0.06)" }}>
+              <div style={{ fontSize: 22 }}>{s.emoji}</div>
+              <div style={{ fontSize: 22, fontWeight: 900, color: classColor.accent }}>{s.val}</div>
+              <div style={{ fontSize: 11, color: "#888", fontWeight: 600 }}>{s.label}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Start all button */}
+        <div style={{ padding: "14px 14px 0" }}>
+          <button onClick={() => { setActiveStudentIdx(0); setCurrentScores({}); setCurrentNote(""); setAiComment(""); startEval(); }}
+            style={{ width: "100%", padding: "16px", borderRadius: 18, border: "none", background: classColor.accent, color: "white", fontWeight: 900, fontSize: 16, cursor: "pointer", fontFamily: "inherit", boxShadow: 0 4px 16px ${classColor.accent}66, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+            🚀 Start Class Assessment
+          </button>
+        </div>
+
+        {/* Student list */}
+        <div style={{ padding: "12px 14px 80px" }}>
+          <div style={{ fontWeight: 800, fontSize: 14, color: "#666", marginBottom: 10, textTransform: "uppercase", letterSpacing: 0.8 }}>Students</div>
+          {students.map((s, i) => {
+            const lastEntry = s.history?.slice(-1)[0];
+            const recent = lastEntry && new Date(lastEntry.date) > new Date(Date.now() - 86400000 * 7);
+            return (
+              <div key={s.id} onClick={() => { setActiveStudentIdx(i); setCurrentScores({}); setCurrentNote(""); setAiComment(""); startEval(); }}
+                style={{ background: "white", borderRadius: 18, padding: "14px 16px", marginBottom: 10, boxShadow: "0 2px 10px rgba(0,0,0,0.06)", display: "flex", alignItems: "center", gap: 14, cursor: "pointer", border: recent ? 2px solid ${classColor.accent} : "2px solid transparent" }}>
+                <Avatar name={s.name} size={46} color={classColor.accent} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 800, fontSize: 15, color: "#1a1a2e" }}>{s.name.split(" ").slice(0, 2).join(" ")}</div>
+                  <div style={{ fontSize: 12, color: "#999" }}>{s.name.split(" ").slice(2).join(" ")}</div>
+                  {lastEntry && (
+                    <div style={{ marginTop: 4, display: "flex", gap: 4, flexWrap: "wrap" }}>
+                      {Object.entries(lastEntry.scores || {}).map(([k, v]) => <ScoreBadge key={k} value={v} />)}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+                  {recent ? <span style={{ fontSize: 18 }}>✅</span> : <span style={{ fontSize: 18 }}>📝</span>}
+                  <span style={{ fontSize: 10, color: "#bbb", fontWeight: 600 }}>{i + 1}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {toast && <Toast msg={toast.msg} type={toast.type} />}
+      </div>
+    );
+  }
+
+  if (screen === "report") {
+    return <ReportScreen savedStudents={savedStudents} onBack={() => setScreen("dashboard")} />;
+  }
+
+  if (screen === "templates") {
+    return (
+      <div style={{ background: "#F8F5FF", minHeight: "100vh", fontFamily: "'Nunito', 'Poppins', sans-serif" }}>
+        <div style={{ background: "#9B59B6", padding: "16px 16px 20px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 4 }}>
+            <button onClick={() => setScreen("dashboard")} style={{ background: "rgba(255,255,255,0.25)", border: "none", borderRadius: 12, padding: "8px 14px", color: "white", fontSize: 16, fontWeight: 700, cursor: "pointer" }}>‹</button>
+            <div style={{ color: "white", fontWeight: 900, fontSize: 18 }}>📋 Assessment Templates</div>
+          </div>
+        </div>
+        <div style={{ padding: 14 }}>
+          <button onClick={() => setShowTemplateModal(true)}
+            style={{ width: "100%", padding: "14px", borderRadius: 18, border: "2px dashed #9B59B6", background: "white", color: "#9B59B6", fontWeight: 800, fontSize: 15, cursor: "pointer", marginBottom: 14, fontFamily: "inherit" }}>
+            + Create New Template
+          </button>
+          {templates.map(t => (
+            <div key={t.id} style={{ background: "white", borderRadius: 18, padding: "16px", marginBottom: 12, boxShadow: "0 2px 10px rgba(0,0,0,0.06)" }}>
+              <div style={{ fontWeight: 900, fontSize: 16, color: "#1a1a2e", marginBottom: 4 }}>{t.title}</div>
+              <div style={{ fontSize: 13, color: "#9B59B6", fontWeight: 700, marginBottom: 6 }}>📅 {t.week} · 📚 {t.topic}</div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+                {(t.criteria || []).map(cId => { const c = DEFAULT_CRITERIA.find(c => c.id === cId); return c ? <span key={cId} style={{ background: "#F0E8FF", color: "#9B59B6", borderRadius: 20, padding: "3px 10px", fontSize: 12, fontWeight: 700 }}>{c.icon} {c.label}</span> : null; })}
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button onClick={() => {
+                  const dup = { ...t, id: t${Date.now()}, title: t.title + " (Copy)" };
+                  setTemplates(prev => [...prev, dup]);
+                  showToast("Template duplicated!");
+                }} style={{ flex: 1, padding: "10px", borderRadius: 12, border: "1.5px solid #e0e0e0", background: "white", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>📋 Duplicate</button>
+                <button onClick={() => { setTemplates(prev => prev.filter(x => x.id !== t.id)); showToast("Deleted"); }}
+                  style={{ padding: "10px 14px", borderRadius: 12, border: "1.5px solid #FFE0E0", background: "#FFF5F5", color: "#E74C3C", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>🗑️</button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {showTemplateModal && (
+          <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "flex-end", zIndex: 100 }}>
+            <div style={{ background: "white", borderRadius: "24px 24px 0 0", padding: "24px 20px", width: "100%", boxSizing: "border-box" }}>
+              <div style={{ fontWeight: 900, fontSize: 18, color: "#1a1a2e", marginBottom: 16 }}>New Template</div>
+              {[["title", "📝 Title", "e.g. Weekly Oral Check"], ["week", "📅 Week", "e.g. Week 3"], ["topic", "📚 Topic/Vocabulary", "e.g. Animals, Colors"]].map(([key, label, ph]) => (
+                <div key={key} style={{ marginBottom: 12 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "#666", marginBottom: 4 }}>{label}</div>
+                  <input value={newTemplate[key] || ""} onChange={e => setNewTemplate(p => ({ ...p, [key]: e.target.value }))} placeholder={ph}
+                    style={{ width: "100%", border: "2px solid #eee", borderRadius: 12, padding: "12px 14px", fontSize: 15, fontFamily: "inherit", outline: "none", boxSizing: "border-box" }} />
+                </div>
+              ))}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 16 }}>
+                <button onClick={() => setShowTemplateModal(false)} style={{ padding: "14px", borderRadius: 14, border: "2px solid #eee", background: "white", fontWeight: 700, fontSize: 15, cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
+                <button onClick={() => {
+                  if (!newTemplate.title) return;
+                  const t = { id: t${Date.now()}, ...newTemplate, criteria: DEFAULT_CRITERIA.map(c => c.id) };
+                  setTemplates(p => [...p, t]);
+                  setNewTemplate({ title: "", week: "", topic: "" });
+                  setShowTemplateModal(false);
+                  showToast("Template created!");
+                }} style={{ padding: "14px", borderRadius: 14, border: "none", background: "#9B59B6", color: "white", fontWeight: 800, fontSize: 15, cursor: "pointer", fontFamily: "inherit" }}>✅ Save</button>
+              </div>
+            </div>
+          </div>
+        )}
+        {toast && <Toast msg={toast.msg} type={toast.type} />}
+      </div>
+    );
+  }
+
+  if (screen === "settings") {
+    return (
+      <div style={{ background: "#F5F5F5", minHeight: "100vh", fontFamily: "'Nunito', 'Poppins', sans-serif" }}>
+        <div style={{ background: "#34495E", padding: "16px 16px 20px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <button onClick={() => setScreen("dashboard")} style={{ background: "rgba(255,255,255,0.2)", border: "none", borderRadius: 12, padding: "8px 14px", color: "white", fontSize: 16, fontWeight: 700, cursor: "pointer" }}>‹</button>
+            <div style={{ color: "white", fontWeight: 900, fontSize: 18 }}>⚙️ Settings</div>
+          </div>
+        </div>
+        <div style={{ padding: 16 }}>
+          <div style={{ background: "white", borderRadius: 18, padding: "16px", marginBottom: 14, boxShadow: "0 2px 10px rgba(0,0,0,0.06)" }}>
+            <div style={{ fontWeight: 800, fontSize: 15, color: "#1a1a2e", marginBottom: 4 }}>✨ Anthropic API Key</div>
+            <div style={{ fontSize: 13, color: "#888", marginBottom: 10 }}>For AI comment generation. Leave empty to use built-in comments.</div>
+            <input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder="sk-ant-..."
+              style={{ width: "100%", border: "2px solid #eee", borderRadius: 12, padding: "12px 14px", fontSize: 14, fontFamily: "inherit", outline: "none", boxSizing: "border-box" }} />
+          </div>
+          <div style={{ background: "white", borderRadius: 18, padding: "16px", marginBottom: 14, boxShadow: "0 2px 10px rgba(0,0,0,0.06)" }}>
+            <div style={{ fontWeight: 800, fontSize: 15, color: "#1a1a2e", marginBottom: 4 }}>📊 Data Summary</div>
+            <div style={{ fontSize: 14, color: "#555", lineHeight: 2 }}>
+              Total classes: <strong>{Object.keys(savedStudents).length}</strong><br />
+              Total students: <strong>{totalStudents}</strong><br />
+              Assessed students: <strong>{totalAssessed}</strong><br />
+              Templates: <strong>{templates.length}</strong>
+            </div>
+          </div>
+          <button onClick={() => { if (window.confirm("Clear ALL assessment history? Student list will remain.")) { setSavedStudents(prev => { const r = {}; Object.entries(prev).forEach(([cls, ss]) => { r[cls] = ss.map(s => ({ ...s, history: [] })); }); return r; }); showToast("History cleared"); } }}
+            style={{ width: "100%", padding: "14px", borderRadius: 16, border: "2px solid #FFE0E0", background: "#FFF5F5", color: "#E74C3C", fontWeight: 800, fontSize: 15, cursor: "pointer", fontFamily: "inherit" }}>
+            🗑️ Clear Assessment History
+          </button>
+        </div>
+        {toast && <Toast msg={toast.msg} type={toast.type} />}
+      </div>
+    );
+  }
+
+  // ─── DASHBOARD ─────────────────────────────────────────────────────────────
+  const recentEntries = Object.entries(savedStudents).flatMap(([cls, ss]) =>
+    ss.flatMap(s => (s.history || []).map(h => ({ ...h, studentName: s.name, course: cls })))
+  ).sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 3);
+
+  return (
+    <div style={{ background: "#F8F9FF", minHeight: "100vh", fontFamily: "'Nunito', 'Poppins', sans-serif", paddingBottom: 80 }}>
+      {/* Header */}
+      <div style={{ background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)", padding: "20px 16px 28px", position: "relative", overflow: "hidden" }}>
+        <div style={{ position: "absolute", top: -30, right: -20, width: 120, height: 120, borderRadius: "50%", background: "rgba(255,255,255,0.08)" }} />
+        <div style={{ position: "absolute", bottom: -40, left: -10, width: 160, height: 160, borderRadius: "50%", background: "rgba(255,255,255,0.05)" }} />
+        <div style={{ fontSize: 12, color: "rgba(255,255,255,0.75)", fontWeight: 700, letterSpacing: 1, textTransform: "uppercase", marginBottom: 4 }}>English Preschool</div>
+        <div style={{ fontSize: 24, color: "white", fontWeight: 900, lineHeight: 1.2 }}>Hello, Teacher! 👋</div>
+        <div style={{ fontSize: 14, color: "rgba(255,255,255,0.8)", marginTop: 4 }}>Ready to assess your students today?</div>
+        <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+          <div style={{ background: "rgba(255,255,255,0.2)", borderRadius: 14, padding: "10px 16px", textAlign: "center", flex: 1 }}>
+            <div style={{ color: "white", fontWeight: 900, fontSize: 22 }}>{totalStudents}</div>
+            <div style={{ color: "rgba(255,255,255,0.8)", fontSize: 11, fontWeight: 600 }}>Students</div>
+          </div>
+          <div style={{ background: "rgba(255,255,255,0.2)", borderRadius: 14, padding: "10px 16px", textAlign: "center", flex: 1 }}>
+            <div style={{ color: "white", fontWeight: 900, fontSize: 22 }}>{totalAssessed}</div>
+            <div style={{ color: "rgba(255,255,255,0.8)", fontSize: 11, fontWeight: 600 }}>Assessed</div>
+          </div>
+          <div style={{ background: "rgba(255,255,255,0.2)", borderRadius: 14, padding: "10px 16px", textAlign: "center", flex: 1 }}>
+            <div style={{ color: "white", fontWeight: 900, fontSize: 22 }}>{Object.keys(savedStudents).length}</div>
+            <div style={{ color: "rgba(255,255,255,0.8)", fontSize: 11, fontWeight: 600 }}>Classes</div>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ padding: "16px 14px" }}>
+        {/* Quick actions */}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 20 }}>
+          <button onClick={() => setScreen("report")} style={{ background: "white", borderRadius: 18, padding: "16px 14px", border: "none", cursor: "pointer", boxShadow: "0 2px 12px rgba(0,0,0,0.07)", textAlign: "left", fontFamily: "inherit" }}>
+            <div style={{ fontSize: 28, marginBottom: 6 }}>📄</div>
+            <div style={{ fontWeight: 900, fontSize: 14, color: "#1a1a2e" }}>Reports</div>
+            <div style={{ fontSize: 12, color: "#888" }}>View & export</div>
+          </button>
+          <button onClick={() => setScreen("templates")} style={{ background: "white", borderRadius: 18, padding: "16px 14px", border: "none", cursor: "pointer", boxShadow: "0 2px 12px rgba(0,0,0,0.07)", textAlign: "left", fontFamily: "inherit" }}>
+            <div style={{ fontSize: 28, marginBottom: 6 }}>📋</div>
+            <div style={{ fontWeight: 900, fontSize: 14, color: "#1a1a2e" }}>Templates</div>
+            <div style={{ fontSize: 12, color: "#888" }}>{templates.length} saved</div>
+          </button>
+        </div>
+
+        {/* Classes */}
+        <div style={{ fontWeight: 900, fontSize: 16, color: "#1a1a2e", marginBottom: 12 }}>📚 My Classes</div>
+        {Object.entries(savedStudents).map(([cls, ss]) => {
+          const cc = CLASS_COLORS[cls];
+          const recent = ss.filter(s => { const l = s.history?.slice(-1)[0]; return l && new Date(l.date) > new Date(Date.now() - 86400000 * 7); }).length;
+          return (
+            <div key={cls} onClick={() => openClass(cls)}
+              style={{ background: "white", borderRadius: 20, padding: "16px 18px", marginBottom: 12, boxShadow: "0 2px 12px rgba(0,0,0,0.07)", display: "flex", alignItems: "center", gap: 14, cursor: "pointer", borderLeft: 5px solid ${cc.accent} }}>
+              <div style={{ width: 48, height: 48, borderRadius: 16, background: cc.bg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 24, flexShrink: 0 }}>{cc.emoji}</div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 900, fontSize: 16, color: "#1a1a2e" }}>{cls}</div>
+                <div style={{ fontSize: 12, color: "#888", marginTop: 2 }}>{CLASS_LEVELS[cls]} · {ss.length} students</div>
+                <div style={{ marginTop: 6, background: "#f0f0f0", borderRadius: 20, height: 6, overflow: "hidden" }}>
+                  <div style={{ background: cc.accent, height: 6, width: ${(recent / ss.length) * 100}%, borderRadius: 20, transition: "width 0.5s" }} />
+                </div>
+                <div style={{ fontSize: 11, color: cc.accent, fontWeight: 700, marginTop: 3 }}>{recent}/{ss.length} assessed this week</div>
+              </div>
+              <div style={{ color: cc.accent, fontSize: 24 }}>›</div>
+            </div>
+          );
+        })}
+
+        {/* Recent activity */}
+        {recentEntries.length > 0 && (
+          <>
+            <div style={{ fontWeight: 900, fontSize: 16, color: "#1a1a2e", margin: "20px 0 12px" }}>⚡ Recent Activity</div>
+            {recentEntries.map((e, i) => {
+              const cc = CLASS_COLORS[e.course];
+              return (
+                <div key={i} style={{ background: "white", borderRadius: 16, padding: "12px 14px", marginBottom: 10, boxShadow: "0 2px 8px rgba(0,0,0,0.05)", display: "flex", gap: 12, alignItems: "flex-start" }}>
+                  <Avatar name={e.studentName} size={38} color={cc?.accent} />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 800, fontSize: 14, color: "#1a1a2e" }}>{e.studentName.split(" ").slice(0, 2).join(" ")}</div>
+                    <div style={{ fontSize: 12, color: "#888" }}>{e.course} · {e.templateTitle || "Assessment"}</div>
+                    {e.comment && <div style={{ fontSize: 12, color: "#555", marginTop: 4, fontStyle: "italic", lineHeight: 1.4 }}>"{e.comment.substring(0, 80)}..."</div>}
+                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 5 }}>
+                      {Object.entries(e.scores || {}).map(([k, v]) => <ScoreBadge key={k} value={v} />)}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 11, color: "#bbb", fontWeight: 600, whiteSpace: "nowrap" }}>{new Date(e.date).toLocaleDateString("es-CO", { day: "2-digit", month: "short" })}</div>
+                </div>
+              );
+            })}
+          </>
+        )}
+      </div>
+
+      {/* Bottom nav */}
+      <div style={{ position: "fixed", bottom: 0, left: 0, right: 0, background: "white", boxShadow: "0 -4px 20px rgba(0,0,0,0.08)", display: "grid", gridTemplateColumns: "1fr 1fr 1fr", padding: "8px 0 12px" }}>
+        {[
+          { icon: "🏠", label: "Home", s: "dashboard" },
+          { icon: "📄", label: "Reports", s: "report" },
+          { icon: "⚙️", label: "Settings", s: "settings" }
+        ].map(item => (
+          <button key={item.s} onClick={() => setScreen(item.s)}
+            style={{ background: "none", border: "none", cursor: "pointer", padding: "6px 4px", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, fontFamily: "inherit" }}>
+            <span style={{ fontSize: 22 }}>{item.icon}</span>
+            <span style={{ fontSize: 11, fontWeight: 700, color: screen === item.s ? "#667eea" : "#aaa" }}>{item.label}</span>
+          </button>
+        ))}
+      </div>
+      {toast && <Toast msg={toast.msg} type={toast.type} />}
+    </div>
+  );
+}
+
+// ─── REPORT SCREEN ────────────────────────────────────────────────────────────
+function ReportScreen({ savedStudents, onBack }) {
+  const [selectedClass, setSelectedClass] = useState(Object.keys(savedStudents)[0]);
+  const [view, setView] = useState("class"); // class | student
+  const [selectedStudent, setSelectedStudent] = useState(null);
+
+  const students = savedStudents[selectedClass] || [];
+  const assessed = students.filter(s => s.history?.length > 0);
+  const cc = CLASS_COLORS[selectedClass];
+
+  const getOverallLevel = (history) => {
+    if (!history?.length) return null;
+    const last = history.slice(-1)[0];
+    const vals = Object.values(last.scores || {});
+    const achieved = vals.filter(v => v === "achieved").length;
+    if (achieved === vals.length) return { label: "Excellent", color: "#2ECC71", emoji: "⭐" };
+    if (achieved >= vals.length / 2) return { label: "Good", color: "#F39C12", emoji: "🌱" };
+    return { label: "Needs Support", color: "#E74C3C", emoji: "💛" };
+  };
+
+  const downloadReport = () => {
+    const cls = selectedClass;
+    const ss = savedStudents[cls] || [];
+    let content = ENGLISH ASSESSMENT REPORT\n${cls} · ${CLASS_LEVELS[cls]}\nGenerated: ${new Date().toLocaleDateString("es-CO")}\n\n;
+    content += "=" .repeat(50) + "\n\n";
+    ss.forEach(s => {
+      if (!s.history?.length) return;
+      const last = s.history.slice(-1)[0];
+      content += STUDENT: ${s.name}\n;
+      content += Assessment: ${last.templateTitle || "General"}\n;
+      content += Topic: ${last.topic || "N/A"}\n;
+      content += Date: ${new Date(last.date).toLocaleDateString("es-CO")}\n;
+      content += "\nScores:\n";
+      Object.entries(last.scores || {}).forEach(([k, v]) => {
+        const crit = DEFAULT_CRITERIA.find(c => c.id === k);
+        const score = SCORE_OPTIONS.find(s => s.value === v);
+        content += `  ${crit?.label || k}: ${score?.label || v}\n`;
+      });
+      if (last.note) content += \nNotes: ${last.note}\n;
+      if (last.comment) content += \nComment: ${last.comment}\n;
+      content += "\n" + "-".repeat(40) + "\n\n";
+    });
+    const blob = new Blob([content], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = report_${cls.replace(/\s/g,"_")}.txt;
+    a.click(); URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div style={{ background: "#F8F9FF", minHeight: "100vh", fontFamily: "'Nunito', 'Poppins', sans-serif", paddingBottom: 80 }}>
+      <div style={{ background: "linear-gradient(135deg, #2ECC71, #1ABC9C)", padding: "16px 16px 20px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
+          <button onClick={onBack} style={{ background: "rgba(255,255,255,0.25)", border: "none", borderRadius: 12, padding: "8px 14px", color: "white", fontSize: 16, fontWeight: 700, cursor: "pointer" }}>‹</button>
+          <div style={{ color: "white", fontWeight: 900, fontSize: 18 }}>📄 Reports</div>
+        </div>
+        <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
+          {Object.keys(savedStudents).map(cls => (
+            <button key={cls} onClick={() => setSelectedClass(cls)}
+              style={{ flexShrink: 0, padding: "8px 14px", borderRadius: 20, border: "none", background: selectedClass === cls ? "white" : "rgba(255,255,255,0.25)", color: selectedClass === cls ? "#1ABC9C" : "white", fontWeight: 800, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>
+              {CLASS_COLORS[cls]?.emoji} {cls}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ padding: "14px 14px" }}>
+        {/* Summary card */}
+        <div style={{ background: "white", borderRadius: 20, padding: "16px", marginBottom: 14, boxShadow: "0 2px 12px rgba(0,0,0,0.07)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
+            <div>
+              <div style={{ fontWeight: 900, fontSize: 18, color: "#1a1a2e" }}>{selectedClass}</div>
+              <div style={{ fontSize: 13, color: "#888" }}>{CLASS_LEVELS[selectedClass]} · {students.length} students</div>
+            </div>
+            <button onClick={downloadReport} style={{ background: "#E8F8F2", color: "#1ABC9C", border: "none", borderRadius: 12, padding: "8px 14px", fontWeight: 800, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>📥 Export</button>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+            {[
+              { label: "Total", val: students.length, color: "#667eea" },
+              { label: "Assessed", val: assessed.length, color: "#2ECC71" },
+              { label: "Pending", val: students.length - assessed.length, color: "#F39C12" }
+            ].map(s => (
+              <div key={s.label} style={{ background: "#F8F9FF", borderRadius: 14, padding: "12px 8px", textAlign: "center" }}>
+                <div style={{ fontSize: 20, fontWeight: 900, color: s.color }}>{s.val}</div>
+                <div style={{ fontSize: 11, color: "#888", fontWeight: 600 }}>{s.label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Student report cards */}
+        <div style={{ fontWeight: 900, fontSize: 15, color: "#1a1a2e", marginBottom: 10 }}>Student Reports</div>
+        {students.map(s => {
+          const level = getOverallLevel(s.history);
+          const last = s.history?.slice(-1)[0];
+          return (
+            <div key={s.id} style={{ background: "white", borderRadius: 18, padding: "14px 16px", marginBottom: 12, boxShadow: "0 2px 10px rgba(0,0,0,0.06)", borderLeft: level ? 4px solid ${level.color} : "4px solid #eee" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: last ? 10 : 0 }}>
+                <Avatar name={s.name} size={44} color={cc?.accent} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 900, fontSize: 15, color: "#1a1a2e" }}>{s.name.split(" ").slice(0, 2).join(" ")}</div>
+                  <div style={{ fontSize: 12, color: "#999" }}>{s.name.split(" ").slice(2).join(" ")}</div>
+                </div>
+                {level ? (
+                  <div style={{ textAlign: "center" }}>
+                    <div style={{ fontSize: 20 }}>{level.emoji}</div>
+                    <div style={{ fontSize: 11, color: level.color, fontWeight: 800 }}>{level.label}</div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, color: "#ccc", fontWeight: 600 }}>Not assessed</div>
+                )}
+              </div>
+              {last && (
+                <>
+                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 6 }}>
+                    {Object.entries(last.scores || {}).map(([k, v]) => {
+                      const crit = DEFAULT_CRITERIA.find(c => c.id === k);
+                      const score = SCORE_OPTIONS.find(s => s.value === v);
+                      return (
+                        <div key={k} style={{ background: score?.bg, borderRadius: 10, padding: "4px 10px", fontSize: 11, fontWeight: 700, color: score?.color }}>
+                          {crit?.icon} {crit?.label}: {score?.label}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {last.comment && <div style={{ fontSize: 13, color: "#555", background: "#F8F9FF", borderRadius: 12, padding: "10px 12px", lineHeight: 1.5, fontStyle: "italic" }}>"{last.comment}"</div>}
+                  {last.note && <div style={{ fontSize: 12, color: "#888", marginTop: 6 }}>📝 {last.note}</div>}
+                  <div style={{ fontSize: 11, color: "#bbb", fontWeight: 600, marginTop: 6 }}>📅 {last.templateTitle} · {new Date(last.date).toLocaleDateString("es-CO")}</div>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ─── TOAST ────────────────────────────────────────────────────────────────────
+function Toast({ msg, type }) {
+  return (
+    <div style={{ position: "fixed", bottom: 90, left: "50%", transform: "translateX(-50%)", background: type === "success" ? "#1ABC9C" : "#E74C3C", color: "white", padding: "12px 24px", borderRadius: 20, fontWeight: 800, fontSize: 14, boxShadow: "0 4px 20px rgba(0,0,0,0.2)", zIndex: 999, whiteSpace: "nowrap", animation: "fadeUp 0.3s ease" }}>
+      {msg}
+    </div>
+  );
+}
+
+
+
+
+
+
+
+
+
+
+
+   Gracias por descargar desde www.zdescargas.org
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   Gracias por descargar desde www.zdescargas.org
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   Gracias por descargar desde www.zdescargas.org
